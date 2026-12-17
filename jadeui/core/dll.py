@@ -587,6 +587,7 @@ class DLLManager:
         cp = ctypes.c_char_p
 
         # ---- 多 WebView 与布局 ----
+        self._try_bind("create_webview", [cp, ctypes.POINTER(WebViewSettings)], u32)
         self._try_bind(
             "add_webview",
             [u32, cp, ctypes.POINTER(WebViewSettings), ctypes.POINTER(WebViewBounds)],

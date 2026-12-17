@@ -34,6 +34,7 @@ from .core.types import (
     WebViewBoundsResult,
     WebViewSettings,
 )
+from .exceptions import WindowCreationError
 
 if TYPE_CHECKING:
     from .window import Window
@@ -360,7 +361,7 @@ def on_webview_event(
 class WebView:
     """JadeView 3.x WebView 对象
 
-    通过 :meth:`Window.add_webview` 或 :attr:`Window.default_webview` 获取。
+    通过 :meth:`create`、:meth:`Window.add_webview` 或 :attr:`Window.default_webview` 获取。
     所有异步接口返回 :class:`Request`，可 ``.wait()`` 或 ``await``。
     """
 
@@ -371,8 +372,48 @@ class WebView:
         dll: Optional[DLLManager] = None,
     ):
         self.id = int(webview_id)
-        self.window = window
+        self._window = window
         self.dll_manager = dll or (window.dll_manager if window else DLLManager())
+
+    @classmethod
+    def create(
+        cls,
+        url: str = "about:blank",
+        *,
+        settings: Optional[WebViewSettings] = None,
+        dll: Optional[DLLManager] = None,
+    ) -> "WebView":
+        """创建尚未挂载的 WebView；应在 JadeView 应用就绪后调用。
+
+        用 ``window.attach_webview(view)`` 挂载后，才会创建原生视图。
+        省略 ``settings`` 时使用运行库默认配置，创建失败时抛出 ``WindowCreationError``。
+        """
+        manager = dll if dll is not None else DLLManager()
+        if not manager.is_loaded():
+            manager.load()
+        if not manager.has_function("create_webview"):
+            raise WindowCreationError("当前 JadeView DLL 不支持 create_webview")
+        settings_ptr = ctypes.byref(settings) if settings is not None else None
+        view_id = int(manager.create_webview(_encode(url), settings_ptr))
+        if not view_id:
+            code, message = manager.last_error()
+            raise WindowCreationError(f"create_webview 被运行库拒绝 ({code}): {message}")
+        return cls(view_id, dll=manager)
+
+    @property
+    def window(self) -> Optional["Window"]:
+        """返回关联的 Python 窗口；未挂载或未登记时返回 ``None``。"""
+        if self._window is not None:
+            return self._window
+        if not self.dll_manager.has_function("get_webview_parent_window_id"):
+            return None
+        from .window import Window
+
+        return Window.get_window_by_id(self.parent_window_id)
+
+    @window.setter
+    def window(self, window: Optional["Window"]) -> None:
+        self._window = window
 
     # ---------- 导航 ----------
 

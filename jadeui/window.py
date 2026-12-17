@@ -28,7 +28,7 @@ from .exceptions import WindowCreationError
 
 if TYPE_CHECKING:
     from .ipc import IPCManager
-    from .webview import WebView
+    from .webview import Request, WebView
 
 # Type variables for callback decorators
 F = TypeVar("F", bound=Callable[..., Any])
@@ -1135,6 +1135,31 @@ class Window(EventEmitter):
         view = WebView(view_id, self)
         self._webviews.append(view)
         return view
+
+    def attach_webview(self, webview: "WebView", *, bounds: Any = None) -> "Request":
+        """把已创建的 WebView 挂载到此窗口，返回异步请求。
+
+        ``bounds`` 的写法与 :meth:`add_webview` 相同，省略时使用原生默认布局。
+        请在非界面线程且不处于原生回调时等待请求，或者在异步任务中等待。
+        """
+        from .webview import Request, WebView, to_bounds
+
+        if not isinstance(webview, WebView):
+            raise TypeError("webview 必须是 WebView 对象")
+        if self.id is None:
+            raise WindowCreationError("窗口尚未创建，无法挂载 WebView")
+        if webview.dll_manager is not self.dll_manager:
+            raise ValueError("窗口与 WebView 必须属于同一个 JadeView 运行库")
+        if not self.dll_manager.has_function("add_webview_to_window"):
+            raise WindowCreationError("当前 JadeView DLL 不支持 add_webview_to_window")
+        layout = to_bounds(bounds) if bounds is not None else None
+        bounds_ptr = ctypes.byref(layout) if layout is not None else None
+        request_id = int(self.dll_manager.add_webview_to_window(self.id, webview.id, bounds_ptr))
+        if not request_id:
+            code, message = self.dll_manager.last_error()
+            raise WindowCreationError(f"add_webview_to_window 被运行库拒绝 ({code}): {message}")
+        # 原生运行库管理挂载关系；在提交请求时不提前修改 webview.window。
+        return Request(request_id, self.dll_manager)
 
     def set_default_webview(self, webview: Any) -> bool:
         """把指定 WebView 设为窗口默认视图"""
